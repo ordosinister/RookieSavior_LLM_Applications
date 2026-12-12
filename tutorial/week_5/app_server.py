@@ -17,10 +17,11 @@ from fastapi import FastAPI
 from langserve import add_routes
 from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
-from langchain_core.runnables import RunnablePassthrough, chain
-from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnablePassthrough, chain, RunnableLambda
+from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.prompts.image import ImagePromptTemplate
-from langchain_core.prompts import ChatPromptTemplate, SystemMessagePromptTemplate, HumanMessagePromptTemplate, PromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, SystemMessagePromptTemplate, HumanMessagePromptTemplate, PromptTemplate, MessagesPlaceholder
+from langchain_core.output_parsers import StrOutputParser
 
 from initialization import credential_init
 
@@ -28,13 +29,18 @@ from initialization import credential_init
 credential_init()
 
 # 可以換成其他的API。
-# model = ChatOpenAI(openai_api_key=os.environ['OPENAI_API_KEY'],
-#                    model_name="gpt-4o-2024-05-13", temperature=0,
-#                    streaming=True)
+model = ChatOpenAI(model="gpt-6-luna",
+                   name='vlm',
+                   prompt_cache_options={"mode": "explicit"},
+                   reasoning={"effort": "medium",
+                              "summary": "auto",
+                            },
+                   include=["reasoning.encrypted_content"],
+                   use_responses_api=True
+           )
 
-model = ChatOllama(model='kimi-k2.6:cloud',
-                   base_url='https://ollama.com',
-                   name='VLM', temperature=0)
+# model = ChatOllama(model='kimi-k2.6:cloud',
+#                    name='VLM', temperature=0)
 
 app = FastAPI(
     title="tutorial",
@@ -42,7 +48,7 @@ app = FastAPI(
     description="A simple api server using Langchain's Runnable interfaces",
 )
 
-system_template = dedent("""\
+SYSTEM_PROMPT = dedent("""\
 # Role
 你是一個專門進行人格特質分析的 AI 助手，擅長從影像偏好中推測心理傾向與審美特質。你具備良好的觀察能力與分析能力，能夠根據視覺線索進行合理且謹慎的推論。
 
@@ -91,60 +97,51 @@ system_template = dedent("""\
 所有輸出必須使用繁體中文。
 """)
 
-@chain
-async def build_standard_chat_prompt_template(kwargs):
-    messages = []
 
-    if 'system' in kwargs:
-        content = kwargs.get('system')
+def add_prompt_cache_breakpoint(prompt_value):
+    """
+    在 System Message 加入 Explicit Cache Breakpoint。
+    保留其他訊息不變。
+    """
 
-        # allow list of prompts for multimodal
-        if isinstance(content, list):
-            prompts = [PromptTemplate(**c) for c in content]
+    messages = prompt_value.to_messages()
+    updated_messages = []
+
+    for message in messages:
+        if message.type == "system":
+
+            updated_messages.append(
+                SystemMessage(
+                    content=[
+                        {
+                            "type": "text",
+                            "text": message.content,
+                            "prompt_cache_breakpoint": {"mode": "explicit"},
+                        }
+                    ],
+                    name=message.name,
+                )
+            )
+
         else:
-            prompts = [PromptTemplate(**content)]
+            updated_messages.append(message)
 
-        message = SystemMessagePromptTemplate(prompt=prompts)
-        messages.append(message)
+    return updated_messages
 
-    if 'human' in kwargs:
-        content = kwargs.get('human')
-
-        # allow list of prompts for multimodal
-        if isinstance(content, list):
-            prompts = []
-            for c in content:
-                if c.get("type") == "image":
-                    prompts.append(ImagePromptTemplate(**c))
-                else:
-                    prompts.append(PromptTemplate(**c))
-        else:
-            if content.get("type") == "image":
-                prompts = [ImagePromptTemplate(**content)]
-            else:
-                prompts = [PromptTemplate(**content)]
-
-        message = HumanMessagePromptTemplate(prompt=prompts)
-        messages.append(message)
-
-    chat_prompt_template = ChatPromptTemplate.from_messages(messages)
+system_template =  PromptTemplate(template=SYSTEM_PROMPT)
     
-    return chat_prompt_template
+system_message = SystemMessagePromptTemplate(prompt=system_template)
+
+chat_prompt_template = ChatPromptTemplate.from_messages(
+    [system_message, 
+     MessagesPlaceholder(variable_name="messages")])
+
+cache_breakpoint = RunnableLambda(add_prompt_cache_breakpoint)
+
+image_psychic_pipeline = chat_prompt_template|cache_breakpoint|model
 
 
-@chain
-async def attach_base_chat_prompt_template(kwargs):
-
-    # requests.post("http://localhost:5000/app_image_psychic/invoke", json={"input": payload})
-    # kwargs  對應到的便是 payload 的內容
-    # 將服務端的System Prompt連結上去
-    
-    kwargs['system'] = {"template": system_template}
-
-    return kwargs
-    
-
-image_psychic_pipeline = attach_base_chat_prompt_template|build_standard_chat_prompt_template|model
+# image_psychic_pipeline = attach_base_chat_prompt_template|build_standard_chat_prompt_template|model
 
 # LangChain 的 LangServe 提供的工具，用來把一個 Runnable 模型掛載到 API 端點上。
 add_routes(

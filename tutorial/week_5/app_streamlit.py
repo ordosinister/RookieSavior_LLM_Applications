@@ -43,7 +43,7 @@ if st.button("開始"):
             # 如果請求成功 (200 OK)，從 JSON 回應中獲取 AI 回應內容
             ai_response = response.json().get("ai_response", "伺服器未返回內容。")
             # 顯示成功的 AI 回應
-            st.success(ai_response)
+            st.success(ai_response[1]["text"])
         else:
             # 如果伺服器返回錯誤狀態碼，顯示錯誤訊息
             st.error("伺服器返回錯誤，請稍後再試。")

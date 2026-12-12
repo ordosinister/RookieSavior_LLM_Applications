@@ -14,7 +14,7 @@ app.secret_key = "super-secret-key"  # 會話管理需要密鑰
 IMAGE_DIR = "image_psychic"
 os.makedirs(IMAGE_DIR, exist_ok=True)  # 確保目錄存在，不存在則創建
 
-@chain
+
 def image_to_base64(file_storage: FileStorage):
     """將上傳的圖片檔案轉換為 Base64 編碼字串
     
@@ -25,21 +25,7 @@ def image_to_base64(file_storage: FileStorage):
         str: Base64 編碼的圖片字串
     """
     return base64.b64encode(file_storage.read()).decode("utf-8")
-
-@chain
-def build_image_prompt(image_str):
-    """構建適合後端 AI 處理的圖片提示詞字典
     
-    參數:
-        image_str (str): Base64 編碼的圖片字串
-        
-    返回:
-        dict: 包含格式化圖片資料的字典，適用於 AI 提示詞
-    """
-    return {
-        "type": "image",
-        "template": {"url": f"data:image/jpeg;base64,{image_str}"}
-    }
 
 @app.route("/generate", methods=["POST"])
 def generate():
@@ -65,18 +51,27 @@ def generate():
     if not image_files:
         return jsonify({"ai_response": "沒有上傳圖片。請先上傳圖片。"})
 
-    # 創建圖片處理管道: 先轉 Base64，再構建提示詞
-    image_transformation_pipeline_ = image_to_base64 | build_image_prompt
+    content = []
 
-    # 建立模板
-    human_template = []
+    # 遍歷指定圖像目錄中的所有檔案
+    for image_file in image_files:
     
-    # 批量處理所有圖片檔案並添加到模板中
-    human_template.extend(image_transformation_pipeline_.batch(image_files))
+        if not image_file.filename.lower().endswith(".png"):
+            continue
+        try:
+            image_str = image_to_base64(image_file)
 
-    # 構建發送到後端的資料負載
+            content.append({"type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{image_str}"
+                            }})
+        except PermissionError:
+            continue
+    
+    messages = [{"type": "human", "content": content}]
+
     payload = {
-        "human": human_template,
+        "messages": messages,
     }
 
     # 發送到後端 AI 服務
